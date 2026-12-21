@@ -1778,6 +1778,8 @@ export function SessionsTab({
                       live={active.live}
                       taskId={taskId}
                       chat={isMain}
+                      // Main-chat uploads live in tasks/<id>/main/uploads; ask_operator screenshots in tasks/<id>/uploads.
+                      attachmentDir={isMain ? `tasks/${taskId}/main` : `tasks/${taskId}`}
                       focusedSeq={focusHistory.ready ? approvalFocus.state?.source?.seq : undefined}
                     />
                   ) : (

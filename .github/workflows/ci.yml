@@ -315,6 +315,7 @@ jobs:
       - run: npm run test:format
       - run: npm run test:http-href
       - run: npm run test:markdown
+      - run: npm run test:image-preview
       - run: npm run test:scroll-to-bottom
       - run: npm run test:query
       - run: npm run build:static

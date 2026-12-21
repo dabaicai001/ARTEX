@@ -35,6 +35,7 @@
     "test:format": "node --test src/lib/format.test.mjs",
     "test:http-href": "node --test src/lib/http-href.test.mjs",
     "test:markdown": "node --import ./scripts/register-alias.mjs --test src/components/markdown.test.mjs src/lib/finding-report.test.mjs",
+    "test:image-preview": "node --test src/lib/image-preview.test.mjs",
     "test:scroll-to-bottom": "node --import ./scripts/register-alias.mjs --test src/components/scroll-to-bottom-button.test.mjs",
     "test:query": "node --import ./scripts/register-alias.mjs --test src/lib/query/query.test.mjs"
   },

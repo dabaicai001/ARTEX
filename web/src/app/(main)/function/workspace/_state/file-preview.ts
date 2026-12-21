@@ -2,26 +2,15 @@
 // name: /workspace/read returns text (up to 2 MiB) with no type, and images are
 // loaded from /workspace/download.
 
+import { imagePreviewType } from "@/lib/image-preview";
+
+export { IMAGE_PREVIEW_MAX_BYTES } from "@/lib/image-preview";
+
 export type WorkspacePreviewKind = "image" | "markdown" | "json" | "markup" | "text";
 
-// Raster images shown with <img>. SVG is left out on purpose: it can carry
-// script, so it is shown as source (markup) instead of being rendered.
-const IMAGE_TYPES = new Map([
-  ["png", "image/png"],
-  ["jpg", "image/jpeg"],
-  ["jpeg", "image/jpeg"],
-  ["gif", "image/gif"],
-  ["webp", "image/webp"],
-  ["bmp", "image/bmp"],
-  ["ico", "image/x-icon"],
-  ["avif", "image/avif"],
-]);
 const MARKDOWN_EXTENSIONS = new Set(["md", "markdown"]);
 const JSON_EXTENSIONS = new Set(["json", "jsonl", "ndjson", "har"]);
 const MARKUP_EXTENSIONS = new Set(["html", "htm", "xhtml", "xml", "svg"]);
-
-/** Largest image the sheet loads inline; a bigger one is offered as a download. */
-export const IMAGE_PREVIEW_MAX_BYTES = 10 * 1024 * 1024;
 
 // Above either limit, text is shown as one plain block: no line numbers, no
 // highlighting and no rendered markdown. One element per line or per token
@@ -37,12 +26,12 @@ function extension(path: string): string {
 
 /** The MIME type to preview path as an image with, or null when it is not a previewable image. */
 export function workspaceImageType(path: string): string | null {
-  return IMAGE_TYPES.get(extension(path)) ?? null;
+  return imagePreviewType(path);
 }
 
 export function workspacePreviewKind(path: string): WorkspacePreviewKind {
   const ext = extension(path);
-  if (IMAGE_TYPES.has(ext)) return "image";
+  if (imagePreviewType(path)) return "image";
   if (MARKDOWN_EXTENSIONS.has(ext)) return "markdown";
   if (JSON_EXTENSIONS.has(ext)) return "json";
   if (MARKUP_EXTENSIONS.has(ext)) return "markup";

@@ -807,6 +807,8 @@ function ChatView({
                   activity={messages}
                   live={running}
                   chat
+                  // Uploads land under sessions/conv-<id>/uploads/; attachment paths are relative to it.
+                  attachmentDir={`sessions/conv-${conv.id}`}
                   fetchDetail={fetchDetail}
                   focusedSeq={focusHistory.ready ? approvalFocus.state?.source?.seq : undefined}
                 />

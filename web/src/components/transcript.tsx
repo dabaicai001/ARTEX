@@ -8,6 +8,7 @@ import {
   ChevronRight,
   CrosshairIcon,
   Flag,
+  Loader2Icon,
   MessageSquare,
   PaperclipIcon,
   ShieldAlertIcon,
@@ -28,10 +29,12 @@ import { Markdown } from "@/components/markdown";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { intlLocale, t } from "@/i18n";
 import { ApiError, api } from "@/lib/api";
 import { reportsBashExit127 } from "@/lib/bash-exit-status";
 import { formatBytes } from "@/lib/format";
+import { IMAGE_PREVIEW_MAX_BYTES, imagePreviewType, workspaceAttachmentPath } from "@/lib/image-preview";
 import type { Activity } from "@/lib/types";
 
 // ---- per-agent lane color (planner + work#1/#2/#3 …) ---------------------------
@@ -585,6 +588,115 @@ function MessageBlock({
 
 type MsgAttachment = { name: string; path: string; size: number };
 
+type ImagePreviewState =
+  | { status: "loading" }
+  | { status: "ready"; url: string }
+  | { status: "too_large" }
+  | { status: "failed"; error: string };
+
+// ImageAttachment shows an uploaded or operator-request screenshot inline. The
+// download API is authenticated, so the bytes are fetched through the API client
+// into an object URL (never a bare path in an <img src>), and the Blob gets the
+// fixed raster MIME type from the file name. Clicking a loaded image opens it at
+// full size. While loading, or when the file cannot be previewed, the card keeps
+// its file name, size and the reason instead of failing silently.
+function ImageAttachment({
+  attachment,
+  workspacePath,
+  type,
+}: {
+  attachment: MsgAttachment;
+  workspacePath: string;
+  type: string;
+}) {
+  const tooLarge = attachment.size > IMAGE_PREVIEW_MAX_BYTES;
+  const [state, setState] = React.useState<ImagePreviewState>(
+    tooLarge ? { status: "too_large" } : { status: "loading" },
+  );
+  const [open, setOpen] = React.useState(false);
+
+  React.useEffect(() => {
+    setOpen(false);
+    if (tooLarge) {
+      setState({ status: "too_large" });
+      return;
+    }
+    setState({ status: "loading" });
+    const controller = new AbortController();
+    let url = "";
+    api
+      .workspaceImage(workspacePath, type, IMAGE_PREVIEW_MAX_BYTES, controller.signal)
+      .then((blob) => {
+        if (controller.signal.aborted) return;
+        if (!blob) {
+          setState({ status: "too_large" });
+          return;
+        }
+        url = URL.createObjectURL(blob);
+        setState({ status: "ready", url });
+      })
+      .catch((err) => {
+        if (!controller.signal.aborted) setState({ status: "failed", error: (err as Error).message });
+      });
+    return () => {
+      controller.abort();
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [workspacePath, type, tooLarge]);
+
+  let preview: React.ReactNode;
+  if (state.status === "too_large") {
+    preview = t("File too large for online preview/editing.");
+  } else if (state.status === "failed") {
+    preview = t("Preview failed: {error}", { error: state.error });
+  } else {
+    preview = (
+      <span className="flex items-center gap-2">
+        <Loader2Icon className="size-3.5 animate-spin" aria-hidden="true" />
+        {t("Loading…")}
+      </span>
+    );
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        disabled={state.status !== "ready"}
+        className="flex min-w-0 max-w-full flex-col overflow-hidden rounded-lg border bg-card text-left text-card-foreground text-xs shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default"
+        title={attachment.path}
+      >
+        {state.status === "ready" ? (
+          // biome-ignore lint/performance/noImgElement: an object URL of a workspace attachment, not a static asset.
+          <img src={state.url} alt={attachment.name} className="block max-h-72 max-w-full object-contain" />
+        ) : (
+          <span className="flex min-h-20 w-56 max-w-full items-center justify-center px-3 py-4 text-center text-muted-foreground text-xs leading-snug [overflow-wrap:anywhere]">
+            {preview}
+          </span>
+        )}
+        <span className="flex min-w-0 max-w-full items-center gap-1.5 px-2 py-1">
+          <PaperclipIcon className="size-3 shrink-0 text-primary" />
+          <span className="max-w-[180px] truncate font-medium">{attachment.name}</span>
+          <span className="shrink-0 text-muted-foreground">{formatBytes(attachment.size)}</span>
+        </span>
+      </button>
+      {state.status === "ready" && (
+        <Dialog open={open} onOpenChange={setOpen}>
+          <DialogContent className="max-h-[92dvh] w-auto max-w-[calc(100vw-2rem)] grid-rows-[auto_minmax(0,1fr)_auto] gap-3 p-3 sm:max-w-[calc(100vw-2rem)]">
+            <DialogTitle className="min-w-0 truncate pr-8 text-sm">{attachment.name}</DialogTitle>
+            <div className="flex min-h-0 items-center justify-center overflow-auto rounded-md bg-muted/40">
+              {/* biome-ignore lint/performance/noImgElement: an object URL of a workspace attachment, not a static asset. */}
+              <img src={state.url} alt={attachment.name} className="max-h-[76dvh] max-w-full object-contain" />
+            </div>
+            <DialogDescription className="text-xs">{formatBytes(attachment.size)}</DialogDescription>
+          </DialogContent>
+        </Dialog>
+      )}
+    </>
+  );
+}
+
 // parseUserBody splits a user turn's body into text + attachments. The backend stores
 // Detail as JSON {text, attachments} when files were uploaded, else plain text — so we
 // parse defensively and fall back to treating the whole body as text. An ask_operator
@@ -617,10 +729,13 @@ function UserRow({
   step,
   intent,
   getDetail,
+  attachmentDir,
 }: {
   step: Activity;
   intent?: boolean;
   getDetail: (seq: number) => Promise<string>;
+  /** Workspace-relative directory attachment paths are relative to. */
+  attachmentDir?: string;
 }) {
   const Icon = intent ? CrosshairIcon : UserIcon;
   const [ref, inView] = useInView();
@@ -656,17 +771,25 @@ function UserRow({
         )}
         {attachments.length > 0 && (
           <div className="flex min-w-0 max-w-full flex-wrap justify-end gap-1.5">
-            {attachments.map((a) => (
-              <div
-                key={a.path}
-                className="flex min-w-0 max-w-full items-center gap-1.5 rounded-md border bg-card px-2 py-1 text-xs shadow-sm"
-                title={a.path}
-              >
-                <PaperclipIcon className="size-3 shrink-0 text-primary" />
-                <span className="max-w-[180px] truncate font-medium">{a.name}</span>
-                <span className="shrink-0 text-muted-foreground">{formatBytes(a.size)}</span>
-              </div>
-            ))}
+            {attachments.map((a) => {
+              const key = `${attachmentDir ?? ""}\n${a.path}`;
+              const imgPath = workspaceAttachmentPath(attachmentDir, a.path);
+              const imgType = imgPath ? imagePreviewType(a.path) : null;
+              if (imgPath && imgType) {
+                return <ImageAttachment key={key} attachment={a} workspacePath={imgPath} type={imgType} />;
+              }
+              return (
+                <div
+                  key={key}
+                  className="flex min-w-0 max-w-full items-center gap-1.5 rounded-md border bg-card px-2 py-1 text-xs shadow-sm"
+                  title={a.path}
+                >
+                  <PaperclipIcon className="size-3 shrink-0 text-primary" />
+                  <span className="max-w-[180px] truncate font-medium">{a.name}</span>
+                  <span className="shrink-0 text-muted-foreground">{formatBytes(a.size)}</span>
+                </div>
+              );
+            })}
           </div>
         )}
         {text && (
@@ -732,12 +855,14 @@ function ExecView({
   chat,
   fetchDetail,
   focusedSeq,
+  attachmentDir,
 }: {
   activity: Activity[];
   taskId?: string;
   chat?: boolean;
   fetchDetail?: (seq: number) => Promise<string>;
   focusedSeq?: number;
+  attachmentDir?: string;
 }) {
   const showWorker = new Set(activity.map((a) => a.worker)).size > 1;
   // default detail fetcher: the task-scoped activity endpoint. The chat page passes
@@ -756,7 +881,13 @@ function ExecView({
             <span className="h-px flex-1 bg-border" />
           </div>
         ) : g.type === "user" ? (
-          <UserRow key={"u" + g.key} step={g.step} intent={g.intent} getDetail={getDetail} />
+          <UserRow
+            key={"u" + g.key}
+            step={g.step}
+            intent={g.intent}
+            getDetail={getDetail}
+            attachmentDir={attachmentDir}
+          />
         ) : g.type === "answer" ? (
           <AnswerBlock key={"a" + g.key} step={g.step} getDetail={getDetail} />
         ) : g.type === "tool" ? (
@@ -787,6 +918,7 @@ export function Transcript({
   chat,
   fetchDetail,
   focusedSeq,
+  attachmentDir,
 }: {
   activity: Activity[];
   live?: boolean;
@@ -794,6 +926,8 @@ export function Transcript({
   chat?: boolean;
   fetchDetail?: (seq: number) => Promise<string>;
   focusedSeq?: number;
+  /** Workspace-relative directory the turn's attachment paths resolve from. */
+  attachmentDir?: string;
 }) {
   const transcriptRef = React.useRef<HTMLDivElement>(null);
   const [focusPadding, setFocusPadding] = React.useState(0);
@@ -816,7 +950,14 @@ export function Transcript({
       className="flex flex-col gap-1"
       style={focusPadding ? { paddingBlock: focusPadding } : undefined}
     >
-      <ExecView activity={activity} taskId={taskId} chat={chat} fetchDetail={fetchDetail} focusedSeq={focusedSeq} />
+      <ExecView
+        activity={activity}
+        taskId={taskId}
+        chat={chat}
+        fetchDetail={fetchDetail}
+        focusedSeq={focusedSeq}
+        attachmentDir={attachmentDir}
+      />
       {live && (
         <div className="flex items-center gap-2 pl-2 pt-1 text-xs text-muted-foreground">
           <span className="flex gap-1">
